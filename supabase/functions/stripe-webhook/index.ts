@@ -196,12 +196,40 @@ async function reminders(token: string, kind: string, max: number) {
   return new Response(JSON.stringify(results), { headers: { "Content-Type": "application/json" } });
 }
 
+// One-off campaign from a Mailchimp template published at /mail/cinema-night.html. Header x-broadcast must match app_config.backfill_token;
+// body {"kind": "test"} sends only to the test row, {"kind": "all", "max": n} to guests and buyers who have not said "no" (each once).
+const BROADCAST_URL = `${SITE}/mail/cinema-night.html`;
+const BROADCAST_SUBJECT = "Este jueves: JK44 Cinema Night Madrid · 3 dic · 19:00 · Sala Equis";
+async function broadcast(token: string, kind: string, max: number) {
+  const { data: cfg } = await db.from("app_config").select("value").eq("key", "backfill_token").maybeSingle();
+  if (!cfg?.value || cfg.value !== token) return new Response("forbidden", { status: 403 });
+  const page = await fetch(`${BROADCAST_URL}?v=${Date.now()}`);
+  if (!page.ok) return new Response("template not found", { status: 500 });
+  const html = await page.text();
+  const text = `JK44 Cinema Night Madrid\nJueves 3 de diciembre · 19:00\n${VENUE} · ${ADDRESS}\n${METRO}\n\nTres películas, pizza, cerveza y cookies. En la puerta solo tu nombre.\n${SITE}`;
+  let q = db.from("attendance").select("*");
+  q = kind === "test" ? q.eq("kind", "test") : q.in("kind", ["guest", "ticket"]).is("broadcast_sent_at", null).or("response.is.null,response.neq.no");
+  const { data: rows } = await q.order("ref_id").limit(Math.max(1, Math.min(95, max || 1)));
+  const results: string[] = [];
+  for (const a of rows || []) {
+    try {
+      await send(a.email, BROADCAST_SUBJECT, html.replaceAll("*|FNAME|*", esc((a.name || "").trim().split(/\s+/)[0] || "")), text, OWNER);
+      if (kind !== "test") await db.from("attendance").update({ broadcast_sent_at: new Date().toISOString() }).eq("token", a.token);
+      results.push(`sent ${a.ref_id}`);
+    } catch (e) { results.push(`failed ${a.ref_id}: ${e}`); }
+    await new Promise((r) => setTimeout(r, 600));
+  }
+  return new Response(JSON.stringify(results), { headers: { "Content-Type": "application/json" } });
+}
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") return new Response("ok");
   const bf = req.headers.get("x-backfill");
   if (bf) return backfill(bf);
   const vn = req.headers.get("x-venue-notice");
   if (vn) return venueNotice(vn);
+  const bc = req.headers.get("x-broadcast");
+  if (bc) { const b = await req.json().catch(() => ({})); return broadcast(bc, String(b?.kind || ""), Number(b?.max) || 1); }
   const rm = req.headers.get("x-reminder");
   if (rm) { const b = await req.json().catch(() => ({})); return reminders(rm, String(b?.kind || ""), Number(b?.max) || 1); }
   const raw = await req.text();
