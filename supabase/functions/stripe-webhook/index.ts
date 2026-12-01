@@ -200,6 +200,17 @@ async function reminders(token: string, kind: string, max: number) {
 // body {"kind": "test"} sends only to the test row, {"kind": "all", "max": n} to guests and buyers who have not said "no" (each once).
 const BROADCAST_URL = `${SITE}/mail/cinema-night.html`;
 const BROADCAST_SUBJECT = "Este jueves: JK44 Cinema Night Madrid · 3 dic · 19:00 · Sala Equis";
+// The same "✓ Voy / No puedo ir" block as the reminder, with each guest's personal links (buyers get none)
+function rsvpBlock(token: string) {
+  const btn = (href: string, label: string, bg: string, fg: string, border: string) => `<a href="${href}" style="display:block;text-align:center;background:${bg};color:${fg};border:2px solid ${border};text-decoration:none;font:800 16px/1 Arial,sans-serif;letter-spacing:.05em;text-transform:uppercase;padding:16px 10px;border-radius:3px">${label}</a>`;
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#000000"><tr><td style="padding:18px 18px 20px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+<td width="50%" style="padding-right:6px">${btn(`${SITE}/confirmar/?t=${token}&r=si`, "✓ Voy", "#f0391f", "#f3ead9", "#f0391f")}</td>
+<td width="50%" style="padding-left:6px">${btn(`${SITE}/confirmar/?t=${token}&r=no`, "No puedo ir", "transparent", "#a39686", "#4a3f38")}</td>
+</tr></table>
+<p style="margin:12px 0 0;color:#a39686;font:13px/1.5 Arial,sans-serif;text-align:center">Si no puedes venir, dínoslo: tu plaza pasa a otra persona.</p>
+</td></tr></table>`;
+}
 async function broadcast(token: string, kind: string, max: number) {
   const { data: cfg } = await db.from("app_config").select("value").eq("key", "backfill_token").maybeSingle();
   if (!cfg?.value || cfg.value !== token) return new Response("forbidden", { status: 403 });
@@ -213,7 +224,8 @@ async function broadcast(token: string, kind: string, max: number) {
   const results: string[] = [];
   for (const a of rows || []) {
     try {
-      await send(a.email, BROADCAST_SUBJECT, html.replaceAll("*|FNAME|*", esc((a.name || "").trim().split(/\s+/)[0] || "")), text, OWNER);
+      const body = html.replaceAll("*|FNAME|*", esc((a.name || "").trim().split(/\s+/)[0] || "")).replace("*|RSVP|*", a.kind === "ticket" ? "" : rsvpBlock(a.token));
+      await send(a.email, BROADCAST_SUBJECT, body, text, OWNER);
       if (kind !== "test") await db.from("attendance").update({ broadcast_sent_at: new Date().toISOString() }).eq("token", a.token);
       results.push(`sent ${a.ref_id}`);
     } catch (e) { results.push(`failed ${a.ref_id}: ${e}`); }
