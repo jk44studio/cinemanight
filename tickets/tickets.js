@@ -1,6 +1,6 @@
 (() => {
-  const CAP = 200;
-  const RESERVED = 151;        // seats taken outside Stripe (set by JK44); Stripe sales are added live
+  const CAP = 210;
+  const RESERVED = 161;        // seats taken outside Stripe (set by JK44); Stripe sales are added live
   const FACES = 20;            // real guest photos shown on the wall: the first 20 to sign up
   const CFG = window.RSVP_CONFIG || {};
   const $ = id => document.getElementById(id);
@@ -37,12 +37,15 @@
       cell.className = filled >= CAP / 50 ? "on" : filled > 0 ? "half" : "";
       meter.appendChild(cell);
     }
-    // 10 rows of 20 with a centre aisle; the open seats are the last ones in the back rows
+    // rows of 20 with a centre aisle; the open seats are the last ones in the back rows
     map.textContent = "";
-    for (let r = 0; r < CAP / 20; r++) {
+    for (let r = 0; r < Math.ceil(CAP / 20); r++) {
       const row = document.createElement("div"); row.className = "seat-row";
-      for (let c = 0; c < 20; c++) {
-        const n = r * 20 + c, s = document.createElement("span");
+      const inRow = Math.min(20, CAP - r * 20), c0 = (20 - inRow) / 2;   // a short back row sits centred
+      if (inRow < 20) { row.style.justifyContent = "center"; }
+      for (let c = c0; c < c0 + inRow; c++) {
+        const n = r * 20 + (c - c0), s = document.createElement("span");
+        if (inRow < 20) s.style.marginRight = "0";
         s.className = n < taken ? "seat taken" : "seat open";
         s.style.setProperty("--arc", (-(((c - 9.5) / 9.5) ** 2) * 6).toFixed(1) + "px");
         if (n >= taken) s.style.setProperty("--d", ((n - taken) * 0.07).toFixed(2) + "s");
