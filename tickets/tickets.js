@@ -1,6 +1,6 @@
 (() => {
   const CAP = 200;
-  const RESERVED = 161;        // seats taken outside Stripe (set by JK44); Stripe sales are added live
+  const RESERVED = 151;        // seats taken outside Stripe (set by JK44); Stripe sales are added live
   const FACES = 20;            // real guest photos shown on the wall: the first 20 to sign up
   const CFG = window.RSVP_CONFIG || {};
   const $ = id => document.getElementById(id);
