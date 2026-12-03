@@ -234,6 +234,67 @@ async function broadcast(token: string, kind: string, max: number) {
   return new Response(JSON.stringify(results), { headers: { "Content-Type": "application/json" } });
 }
 
+// Day-of email for ticket buyers with the venue in huge type. Header x-location must match app_config.backfill_token;
+// body {"kind": "test" | "ticket", "max": n}; each row once (location_sent_at).
+function locationEmail({ name, quantity }: { name: string | null; quantity: number | null }) {
+  const first = (name || "").trim().split(/\s+/)[0] || "";
+  const q = quantity || 1;
+  const html = `<!doctype html><html lang="es"><body style="margin:0;background:#0e0c0b">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0e0c0b"><tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#181513;border:2px solid #f0391f;border-radius:6px">
+<tr><td style="padding:26px 24px 8px;text-align:center">
+<p style="margin:0 0 8px;color:#e3ad3c;font:13px/1.4 'Courier New',monospace;letter-spacing:.14em;text-transform:uppercase">Es hoy · Jueves 3 dic · 19:00</p>
+<h1 style="margin:0;color:#f3ead9;font:900 24px/1.2 Arial Black,Arial,sans-serif;text-transform:uppercase">${first ? `${esc(first)}, te esperamos esta noche` : "Te esperamos esta noche"}</h1>
+</td></tr>
+<tr><td style="padding:18px 16px 6px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f0391f;border-radius:4px"><tr><td style="padding:26px 14px 24px;text-align:center">
+<p style="margin:0 0 6px;color:#0e0c0b;font:800 14px/1.2 Arial,sans-serif;letter-spacing:.2em;text-transform:uppercase">📍 Ubicación</p>
+<p style="margin:0;color:#ffffff;font:900 54px/1 Arial Black,Arial,sans-serif;text-transform:uppercase;letter-spacing:-.01em">SALA EQUIS</p>
+<p style="margin:14px 0 0;color:#ffffff;font:900 24px/1.25 Arial Black,Arial,sans-serif">Calle del Duque de Alba, 4</p>
+<p style="margin:4px 0 0;color:#ffffff;font:700 19px/1.3 Arial,sans-serif">28012 Madrid</p>
+<p style="margin:12px 0 0;color:#0e0c0b;font:700 15px/1.4 Arial,sans-serif">🚇 Metro Tirso de Molina (L1) · La Latina (L5)</p>
+</td></tr></table>
+</td></tr>
+<tr><td style="padding:12px 16px 4px">
+<a href="${MAPS}" style="display:block;text-align:center;background:#f3ead9;color:#0e0c0b;text-decoration:none;font:900 19px/1 Arial Black,Arial,sans-serif;letter-spacing:.04em;text-transform:uppercase;padding:20px 10px;border-radius:3px">Abrir en Google Maps ↗</a>
+</td></tr>
+<tr><td style="padding:20px 24px 6px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #2e2824;border-bottom:1px solid #2e2824">
+<tr><td style="padding:8px 0;color:#a39686;font:13px/1.4 Arial,sans-serif;letter-spacing:.08em;text-transform:uppercase;width:120px">Hora</td><td style="padding:8px 0;color:#f3ead9;font:16px/1.4 Arial,sans-serif"><b>Hoy, 19:00</b></td></tr>
+<tr><td style="padding:8px 0;color:#a39686;font:13px/1.4 Arial,sans-serif;letter-spacing:.08em;text-transform:uppercase">Tus entradas</td><td style="padding:8px 0;color:#f3ead9;font:16px/1.4 Arial,sans-serif"><b>${q} entrada${q === 1 ? "" : "s"}</b> a tu nombre</td></tr>
+<tr><td style="padding:8px 0;color:#a39686;font:13px/1.4 Arial,sans-serif;letter-spacing:.08em;text-transform:uppercase">En la puerta</td><td style="padding:8px 0;color:#f3ead9;font:16px/1.4 Arial,sans-serif">Solo di tu nombre</td></tr>
+</table>
+<p style="margin:18px 0 4px;color:#f3ead9;font:900 17px/1.3 Arial Black,Arial,sans-serif;text-transform:uppercase">Tres películas. Pizza. Cerveza. Cookies.</p>
+<p style="margin:0;color:#a39686;font:15px/1.5 Arial,sans-serif">Monozukuri · Glacier Surfing · BEDI (estreno mundial)</p>
+</td></tr>
+<tr><td style="padding:18px 24px 24px;color:#a39686;font:13px/1.5 Arial,sans-serif">
+<p style="margin:0 0 8px"><i>EN · It's tonight! JK44 Cinema Night at 19:00 at SALA EQUIS, Calle del Duque de Alba 4, Madrid (Metro Tirso de Molina / La Latina). Just give your name at the door.</i></p>
+<p style="margin:0">¿Dudas? Responde a este email. · Producido por <a href="https://jk44films.com" style="color:#f0391f;text-decoration:none"><b>JK44</b></a></p>
+</td></tr></table></td></tr></table></body></html>`;
+  const subject = `📍 HOY 19:00 · SALA EQUIS · Calle del Duque de Alba 4 · JK44 Cinema Night`;
+  const text = `ES HOY · JK44 Cinema Night Madrid · 19:00\n\nUBICACIÓN: SALA EQUIS\n${ADDRESS}\n${METRO}\nMaps: ${MAPS}\n\nTienes ${q} entrada${q === 1 ? "" : "s"} a tu nombre. En la puerta solo di tu nombre.`;
+  return { subject, html, text };
+}
+async function locations(token: string, kind: string, max: number) {
+  const { data: cfg } = await db.from("app_config").select("value").eq("key", "backfill_token").maybeSingle();
+  if (!cfg?.value || cfg.value !== token) return new Response("forbidden", { status: 403 });
+  if (!["test", "ticket"].includes(kind)) return new Response("bad kind", { status: 400 });
+  let q = db.from("attendance").select("*").eq("kind", kind);
+  if (kind !== "test") q = q.is("location_sent_at", null);
+  const { data: rows } = await q.order("ref_id").limit(Math.max(1, Math.min(95, max || 1)));
+  const results: string[] = [];
+  for (const a of rows || []) {
+    try {
+      const m = locationEmail(a);
+      await send(a.email, m.subject, m.html, m.text, OWNER);
+      if (kind !== "test") await db.from("attendance").update({ location_sent_at: new Date().toISOString() }).eq("token", a.token);
+      results.push(`sent ${a.ref_id}`);
+    } catch (e) { results.push(`failed ${a.ref_id}: ${e}`); }
+    await new Promise((r) => setTimeout(r, 600));
+  }
+  return new Response(JSON.stringify(results), { headers: { "Content-Type": "application/json" } });
+}
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") return new Response("ok");
   const bf = req.headers.get("x-backfill");
@@ -242,6 +303,8 @@ Deno.serve(async (req) => {
   if (vn) return venueNotice(vn);
   const bc = req.headers.get("x-broadcast");
   if (bc) { const b = await req.json().catch(() => ({})); return broadcast(bc, String(b?.kind || ""), Number(b?.max) || 1); }
+  const lc = req.headers.get("x-location");
+  if (lc) { const b = await req.json().catch(() => ({})); return locations(lc, String(b?.kind || ""), Number(b?.max) || 1); }
   const rm = req.headers.get("x-reminder");
   if (rm) { const b = await req.json().catch(() => ({})); return reminders(rm, String(b?.kind || ""), Number(b?.max) || 1); }
   const raw = await req.text();
